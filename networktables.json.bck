@@ -1,0 +1,106 @@
+[
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Hub/HoodAngle",
+    "type": "double",
+    "value": 14.999999999999998,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Hub/FlywheelSpeed",
+    "type": "double",
+    "value": 189.0,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Tower/HoodAngle",
+    "type": "double",
+    "value": 24.130434782608695,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Tower/FlywheelSpeed",
+    "type": "double",
+    "value": 210.0,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Trench/HoodAngle",
+    "type": "double",
+    "value": 26.0,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Trench/FlywheelSpeed",
+    "type": "double",
+    "value": 220.83333333333334,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Outpost/HoodAngle",
+    "type": "double",
+    "value": 33.0,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/Presets/Outpost/FlywheelSpeed",
+    "type": "double",
+    "value": 239.4,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/HoodInterpolation",
+    "type": "double",
+    "value": 4.5,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/LaunchCalculator/FlywheelInterpolation",
+    "type": "double",
+    "value": 200.0,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/Shotoer/kP",
+    "type": "double",
+    "value": 0.45,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/Shooter/kS",
+    "type": "double",
+    "value": 0.4,
+    "properties": {
+      "persistent": true
+    }
+  },
+  {
+    "name": "/SmartDashboard/TunableNumbers/Shooter/kV",
+    "type": "double",
+    "value": 0.1244,
+    "properties": {
+      "persistent": true
+    }
+  }
+]

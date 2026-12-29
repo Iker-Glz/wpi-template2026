@@ -1,0 +1,268 @@
+// TEMPLATE: superstructure for a new robot, with the same structure as the team's 2026 superstructure
+// (elevator @ cc56f3e, src/main/java/frc/robot/subsystems/superstructure/Superstructure.java).
+// Read references/superstructure.md first. It explains every part below.
+//
+// 2027 imports (org.wpilib.*, verified against allwpilib main 2026-11-13). The mechanisms are the
+// other templates: Intake from RollerSubsystem.java.txt, Feeder from the same template with its
+// INTAKE setpoint renamed to FEED, and Hood from ServoSubsystem.java.txt.
+// Managed mechanisms must NOT have default commands (references/superstructure.md § 3.7).
+// Replace the TODOs, keep the shape: state -> readiness -> outputs -> telemetry, once per loop.
+
+// ================================ SuperstructureConstants.java ================================
+package frc.robot.subsystems.superstructure;
+
+import static org.wpilib.units.Units.Degrees;
+import static org.wpilib.units.Units.Seconds;
+
+import org.wpilib.units.measure.Angle;
+import org.wpilib.units.measure.Time;
+
+public final class SuperstructureConstants {
+	private SuperstructureConstants() {}
+
+	/** The robot counts as aimed when its heading is this close to the target heading. */
+	public static final Angle kAimTolerance = Degrees.of(5.0); // TODO tune on the robot
+
+	/** SCORE feeds once the mechanisms are ready, or after this long, so one that never quite gets there can't block every shot. */
+	public static final Time kMaxReadyWait = Seconds.of(1.0); // TODO tune on the robot
+}
+
+// =================================== Superstructure.java ====================================
+package frc.robot.subsystems.superstructure;
+
+import static org.wpilib.units.Units.Seconds;
+
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.Subsystem;
+import org.wpilib.system.Timer;
+import org.wpilib.telemetry.Telemetry;
+import org.wpilib.telemetry.TelemetryTable;
+import org.wpilib.tunable.TunableBoolean;
+import org.wpilib.tunable.Tunables;
+import org.wpilib.units.measure.Angle;
+
+import frc.lib.bases.FullSubsystem; // 6328's FullSubsystem (MIT): copy it here and keep its license header
+import frc.lib.bases.MotorSubsystem;
+import frc.lib.io.MotorIO.Setpoint;
+import frc.robot.subsystems.feeder.Feeder;
+import frc.robot.subsystems.hood.Hood;
+import frc.robot.subsystems.hood.HoodConstants;
+import frc.robot.subsystems.intake.Intake;
+
+/**
+ * Decides what every game-piece mechanism does. If the intake, feeder or hood does something weird,
+ * the answer is in this file.
+ *
+ * <ul>
+ *   <li>ControlBoard and autos ask for a {@link State} through the command factories below. Only one
+ *       state command runs at a time, because they all require this subsystem.
+ *   <li>{@link #periodicAfterScheduler()} turns the state into setpoints every loop. Nothing else
+ *       calls applySetpoint on the managed mechanisms.
+ *   <li>A command that requires one of those mechanisms (zeroing, a test button) wins: the
+ *       superstructure leaves that mechanism alone until the command ends.
+ * </ul>
+ */
+public class Superstructure extends FullSubsystem {
+	public static final Superstructure mInstance = new Superstructure();
+
+	/** What the robot is doing with game pieces, from the DRIVER's point of view. One at a time. */
+	public enum State {
+		/** Everything stopped. */
+		IDLE,
+		/** Intake pulls game pieces in. */
+		INTAKE,
+		/** Intake and feeder run backwards: game pieces leave through the intake. */
+		EJECT,
+		/** Aim and score. Feeds once every readiness check passes. */
+		SCORE,
+		/** Manual backup: feed right now, with no checks. */
+		FORCE_SCORE
+	}
+
+	/** Varies independently of State (2026: ShooterMode), so it gets its own variable. Delete it if you don't need it. */
+	public enum Mode {
+		/** Hood stowed. */
+		STOWED,
+		/** Hood tracks the target, so scoring can start immediately. */
+		READY
+	}
+
+	private State wantedState = State.IDLE; // written by commands
+	private State state = State.IDLE; // written only by updateState()
+	private Mode mode = Mode.STOWED;
+
+	private final Timer stateTimer = new Timer();
+	private final Timer readyTimer = new Timer();
+
+	// Readiness: one field per condition, recomputed every loop, all logged
+	private boolean aimed = false;
+	private boolean hoodAtAngle = false;
+	private boolean ready = false; // latched once ready since SCORE started (or after kMaxReadyWait)
+	private boolean canScore = false;
+	private boolean feeding = false;
+
+	private final TelemetryTable telemetry = Telemetry.getTable("Superstructure");
+	private final TunableBoolean ignoreAim = Tunables.addBoolean("Superstructure/Ignore Aim", false);
+
+	private Superstructure() {
+		stateTimer.start();
+		readyTimer.start();
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// State commands. They require this subsystem, so starting one interrupts the one before it
+	// (whose end() runs first, so there's no glitch).
+	// ------------------------------------------------------------------------------------------------
+
+	/** Holds the robot in a state while the command runs, then goes back to IDLE. Use with whileTrue. */
+	private Command holdState(State held) {
+		return startEnd(() -> wantedState = held, () -> wantedState = State.IDLE)
+				.withName("Superstructure/" + held);
+	}
+
+	/** Ends right away. The robot stays IDLE until another state command runs (good for auto markers). */
+	public Command idleCommand() {
+		return runOnce(() -> wantedState = State.IDLE).withName("Superstructure/IDLE");
+	}
+
+	public Command intakeCommand() {
+		return holdState(State.INTAKE);
+	}
+
+	public Command ejectCommand() {
+		return holdState(State.EJECT);
+	}
+
+	public Command scoreCommand() {
+		return holdState(State.SCORE);
+	}
+
+	public Command forceScoreCommand() {
+		return holdState(State.FORCE_SCORE);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// Mode commands. No requirement, so they never interrupt a state command. The mode stays until changed.
+	// ------------------------------------------------------------------------------------------------
+
+	public Command readyCommand() {
+		return Commands.runOnce(() -> mode = Mode.READY).withName("Superstructure/Mode READY");
+	}
+
+	public Command stowCommand() {
+		return Commands.runOnce(() -> mode = Mode.STOWED).withName("Superstructure/Mode STOWED");
+	}
+
+	/** Call from Robot.autonomousExit() so teleop starts clean. Also ends a hold command left by an auto marker. */
+	public void resetToIdle() {
+		Command current = getCurrentCommand();
+		if (current != null) {
+			current.cancel();
+		}
+		wantedState = State.IDLE;
+		mode = Mode.STOWED;
+	}
+
+	public State getState() {
+		return state;
+	}
+
+	public boolean canScore() {
+		return canScore;
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// The state machine. Robot.robotPeriodic() must call FullSubsystem.runAllPeriodicAfterScheduler()
+	// right after CommandScheduler.getInstance().run().
+	// ------------------------------------------------------------------------------------------------
+
+	@Override
+	public void periodicAfterScheduler() {
+		updateState();
+		updateReadiness();
+		applyOutputs();
+		outputTelemetry();
+	}
+
+	private void updateState() {
+		State newState = wantedState;
+		// "Wanted -> actual" rules go here (2026: SHOOT became PASS past the hub line).
+		if (newState != state) {
+			state = newState;
+			stateTimer.restart();
+			readyTimer.restart();
+			ready = false;
+		}
+	}
+
+	private void updateReadiness() {
+		aimed = ignoreAim.get() || isAimed(); // TODO isAimed(): compare the drive heading to the target
+		hoodAtAngle = Hood.mInstance.nearPositionSetpoint();
+
+		if (state != State.SCORE) {
+			ready = false;
+			readyTimer.restart();
+		} else if (hoodAtAngle || readyTimer.hasElapsed(SuperstructureConstants.kMaxReadyWait.in(Seconds))) {
+			ready = true; // latch: stays true while scoring, even if a reading dips
+		}
+
+		canScore = state == State.SCORE && aimed && ready;
+		feeding = canScore || state == State.FORCE_SCORE;
+	}
+
+	private boolean isAimed() {
+		return true; // TODO e.g. Util.epsilonEquals(Drive.mInstance.getHeading(), targetHeading(), kAimTolerance)
+	}
+
+	private Angle hoodTargetAngle() {
+		return HoodConstants.kStowAngle; // TODO from your shot calculator, queried once per loop
+	}
+
+	private void applyOutputs() {
+		// 1) Interlocks first: physical safety beats state and mode (2026: hood forced home in the trench).
+		//    TODO add yours, each with a comment saying why.
+
+		// 2) One setpoint per mechanism per state. Exhaustive switches with no default branch: the
+		//    compiler then refuses a new State until every mechanism handles it.
+		Setpoint intake = switch (state) {
+			case IDLE, SCORE, FORCE_SCORE -> Intake.IDLE;
+			case INTAKE -> Intake.INTAKE;
+			case EJECT -> Intake.EJECT;
+		};
+		Setpoint feeder = switch (state) {
+			case IDLE, INTAKE -> Feeder.IDLE;
+			case EJECT -> Feeder.EJECT;
+			case SCORE, FORCE_SCORE -> feeding ? Feeder.FEED : Feeder.IDLE;
+		};
+		boolean hoodUp = mode == Mode.READY || state == State.SCORE || state == State.FORCE_SCORE;
+		Setpoint hood = hoodUp ? Setpoint.withMotionMagicSetpoint(hoodTargetAngle()) : Hood.STOW;
+
+		applyIfNotOverridden(Intake.mInstance, intake);
+		applyIfNotOverridden(Feeder.mInstance, feeder);
+		applyIfNotOverridden(Hood.mInstance, hood);
+	}
+
+	/** A command that requires the mechanism (zeroing, a test button) takes it over until it ends. */
+	private static boolean isOverridden(Subsystem mechanism) {
+		return mechanism.getCurrentCommand() != null;
+	}
+
+	private static void applyIfNotOverridden(MotorSubsystem<?> mechanism, Setpoint setpoint) {
+		if (!isOverridden(mechanism)) {
+			mechanism.applySetpoint(setpoint);
+		}
+	}
+
+	private void outputTelemetry() {
+		telemetry.log("State", state.name());
+		telemetry.log("Wanted State", wantedState.name());
+		telemetry.log("Mode", mode.name());
+		telemetry.log("Time In State", stateTimer.get());
+		telemetry.log("Ready/Aimed", aimed);
+		telemetry.log("Ready/Hood At Angle", hoodAtAngle);
+		telemetry.log("Ready/Latched", ready);
+		telemetry.log("Can Score", canScore);
+		telemetry.log("Feeding", feeding);
+	}
+}
