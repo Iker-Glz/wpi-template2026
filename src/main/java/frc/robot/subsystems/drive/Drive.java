@@ -282,6 +282,14 @@ public class Drive extends SubsystemBase {
 		return lastReadState.Pose;
 	}
 
+	/**
+	 * Estimated pose at a past FPGA time, for example when a camera captured a frame. If that time is not
+	 * available it returns the latest pose.
+	 */
+	public Pose2d getPoseAt(Time timestamp) {
+		return drivetrain.samplePoseAt(timestamp.in(Units.Seconds)).orElseGet(() -> getState().Pose);
+	}
+
 	public void setSwerveRequest(SwerveRequest request) {
 		driveRequest = request;
     	drivetrain.setControl(request);

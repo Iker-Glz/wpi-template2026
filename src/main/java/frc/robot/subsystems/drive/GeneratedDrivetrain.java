@@ -28,6 +28,7 @@ import frc.robot.Robot;
 import frc.robot.subsystems.drive.TunerConstants.TunerSwerveDrivetrain;
 
 import java.security.PublicKey;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.ironmaple.simulation.SimulatedArena;
@@ -292,6 +293,17 @@ public class GeneratedDrivetrain extends TunerSwerveDrivetrain implements Subsys
 			Pose2d visionRobotPoseMeters, double timestampSeconds, Matrix<N3, N1> visionMeasurementStdDevs) {
 		super.addVisionMeasurement(
 				visionRobotPoseMeters, Utils.fpgaToCurrentTime(timestampSeconds), visionMeasurementStdDevs);
+	}
+
+	/**
+	 * Return the pose at a given timestamp, if the buffer is not empty.
+	 *
+	 * @param timestampSeconds The timestamp of the pose in seconds, in FPGA time.
+	 * @return The pose at the given timestamp (or Optional.empty() if the buffer is empty).
+	 */
+	@Override
+	public Optional<Pose2d> samplePoseAt(double timestampSeconds) {
+		return super.samplePoseAt(Utils.fpgaToCurrentTime(timestampSeconds));
 	}
 
 	public MapleSimSwerveDrivetrain mapleSimSwerveDrivetrain = null;

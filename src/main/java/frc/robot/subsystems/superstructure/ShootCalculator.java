@@ -94,7 +94,7 @@ public class ShootCalculator {
         double turretVelocityX =
             robotVelocity.vxMetersPerSecond
                 + robotVelocity.omegaRadiansPerSecond
-                    * (SuperstructureConstants.kRobotToTurret.getY() * Math.cos(robotAngle)
+                    * (-SuperstructureConstants.kRobotToTurret.getY() * Math.cos(robotAngle)
                         - SuperstructureConstants.kRobotToTurret.getX() * Math.sin(robotAngle));
         double turretVelocityY =
             robotVelocity.vyMetersPerSecond

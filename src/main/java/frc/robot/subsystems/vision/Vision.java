@@ -1,21 +1,28 @@
 package frc.robot.subsystems.vision;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import edu.wpi.first.cameraserver.CameraServer;
 import edu.wpi.first.cscore.HttpCamera;
 import edu.wpi.first.cscore.HttpCamera.HttpCameraKind;
 import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.units.Units;
 import edu.wpi.first.units.measure.Time;
 import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
+import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import frc.lib.bases.LimelightSubsystem;
 import frc.lib.bases.LimelightSubsystem.LimelightConfig;
 import frc.lib.io.VisionIOLimelight;
+import frc.lib.util.LimelightHelpers.PoseEstimate;
 import frc.robot.LimelightHelpers;
 import frc.robot.Robot;
+import frc.robot.subsystems.drive.Drive;
+import frc.robot.subsystems.vision.VisionFilter.RejectReason;
 
 public class Vision extends SubsystemBase {
 	public static final Vision mInstance = new Vision();
@@ -29,6 +36,10 @@ public class Vision extends SubsystemBase {
 	private final double[] lastHeartbeat;
 	private final double[] lastHeartbeatChangeTime;
 
+	// Frames rejected for being far from odometry since the last one that agreed with it. Starts at the
+	// limit: odometry is not trusted until vision confirms it once.
+	private int odometryRejections = LimelightConstants.kMaxOdometryRejections;
+
 	@SuppressWarnings("unchecked")
 	private Vision() {
 		// Initialize array of Limelights
@@ -40,6 +51,8 @@ public class Vision extends SubsystemBase {
 				LimelightConstants.kLimelightConfigs[i],
 				LimelightConstants.getVisionIO()
 			);
+			// periodic() below already runs them; the scheduler would run each one a second time
+			CommandScheduler.getInstance().unregisterSubsystem(limelights[i]);
 		}
 
 		lastHeartbeat = new double[limelights.length];
@@ -62,6 +75,7 @@ public class Vision extends SubsystemBase {
 			for (LimelightSubsystem<VisionIOLimelight> limelight : limelights) {
 				limelight.periodic();
 			}
+			fusePendingEstimates();
 
 			int numStableCameras = getNumStableCameras();
 			SmartDashboard.putNumber("Vision/Num Stable Cameras", numStableCameras);
@@ -80,6 +94,45 @@ public class Vision extends SubsystemBase {
 			SmartDashboard.putString("Vision/Crash Exception", String.valueOf(e.getMessage()));
 			SmartDashboard.putString("Vision/Crash Stacktrace", Arrays.toString(e.getStackTrace()));
 		}
+	}
+
+	/** Compares each new estimate with odometry and with the other cameras, and fuses the good ones. */
+	private void fusePendingEstimates() {
+		Translation2d fieldVelocity = Drive.mInstance.getFieldRelativeVelocity();
+		for (LimelightSubsystem<VisionIOLimelight> limelight : limelights) {
+			PoseEstimate estimate = limelight.io.getPendingEstimate();
+			if (estimate == null) {
+				continue;
+			}
+
+			Pose2d odometryPose = Drive.mInstance.getPoseAt(Units.Seconds.of(estimate.timestampSeconds));
+			SmartDashboard.putNumber(
+					limelight.getName() + "/Odometry Error",
+					estimate.pose.getTranslation().getDistance(odometryPose.getTranslation()));
+
+			boolean agreesWithOdometry = VisionFilter.agreesWithOdometry(estimate.pose, odometryPose);
+			boolean odometryTrusted = odometryRejections < LimelightConstants.kMaxOdometryRejections;
+			if (!agreesWithOdometry && odometryTrusted && !VisionFilter.isMultiTag(estimate)) {
+				odometryRejections++;
+				limelight.io.rejectPendingEstimate(RejectReason.ODOMETRY_DISAGREEMENT);
+			} else if (VisionFilter.disagreesWithOtherCameras(
+					estimate, getLastValidEstimates(), fieldVelocity, odometryPose)) {
+				limelight.io.rejectPendingEstimate(RejectReason.CAMERA_DISAGREEMENT);
+			} else {
+				limelight.io.fusePendingEstimate();
+				if (agreesWithOdometry) {
+					odometryRejections = 0;
+				}
+			}
+		}
+	}
+
+	private List<PoseEstimate> getLastValidEstimates() {
+		List<PoseEstimate> estimates = new ArrayList<>();
+		for (LimelightSubsystem<VisionIOLimelight> limelight : limelights) {
+			estimates.add(limelight.io.getLastValidEstimate());
+		}
+		return estimates;
 	}
 
 	private void publishConnectionStatus() {
